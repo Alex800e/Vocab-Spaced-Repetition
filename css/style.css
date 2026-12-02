@@ -198,6 +198,7 @@ input, select {
 .settings { background: white; border-radius: 10px; padding: 14px 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
 .settings summary { cursor: pointer; font-weight: bold; color: #374151; }
 .setting-row { display: flex; gap: 20px; flex-wrap: wrap; margin: 14px 0; font-size: 14px; align-items: center; }
+.setting-row input[type="number"] { width: 64px; text-align: center; padding: 6px 8px; }
 .backup-section { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
 .timebox { margin-top: 18px; padding: 12px; border: 1px dashed #c7cbd3; border-radius: 8px; }
 .timebox-title { font-weight: bold; font-size: 14px; }
