@@ -1,5 +1,5 @@
 'use strict';
-var APP_VERSION = 'v28';
+var APP_VERSION = 'v29';
 
 // ==========================================
 // 定数・記憶モデル
@@ -1546,20 +1546,12 @@ function bindCopyCountInput(kind, onUpdate) {
         const addBtn = box.querySelector(`button[data-flow-add="${stepKey}"]`);
         if (addBtn) addBtn.textContent = `＋ ${stepShort(stepKey, counts)}`;
       }
-      const m = COPY_MODES[stepKey];
-      const settingEl = m && $(m.settingId);
-      if (settingEl) settingEl.value = v;
       if (onUpdate) onUpdate(counts);
     });
   });
 }
 
 function syncCopySettingInputs() {
-  const kind = activeStudyTab === 'review' ? 'review' : 'learn';
-  COPY_STEP_KEYS.forEach(k => {
-    const el = $(COPY_MODES[k].settingId);
-    if (el) el.value = getCopyCount(kind, k);
-  });
   const er = $('enRetryCount');
   if (er) er.value = getRetryCount('en');
   const jr = $('jaRetryCount');
@@ -2668,9 +2660,6 @@ document.addEventListener('click', ev => {
       const stepKey = fc.dataset.copyStep || 'copy';
       const v = sanitizeCopyCount(fc.dataset.copyCount);
       setCopyCount(kind, v, stepKey);
-      const m = COPY_MODES[stepKey];
-      const settingEl = m && $(m.settingId);
-      if (settingEl) settingEl.value = v;
       if (screen === 'home') renderHome();
       return;
     }
@@ -2709,17 +2698,6 @@ $('modalBody').addEventListener('click', ev => {
   if (b) { detailRange = b.dataset.range; renderDetail(); }
 });
 
-COPY_STEP_KEYS.forEach(k => {
-  const el = $(COPY_MODES[k].settingId);
-  if (!el) return;
-  el.addEventListener('change', ev => {
-    const v = sanitizeCopyCount(ev.target.value);
-    ev.target.value = v;
-    setCopyCount('learn', v, k);
-    setCopyCount('review', v, k);
-    if (screen === 'home') renderHome();
-  });
-});
 [['enRetryCount', 'en'], ['jaRetryCount', 'ja']].forEach(([id, lang]) => {
   const el = $(id);
   if (!el) return;
