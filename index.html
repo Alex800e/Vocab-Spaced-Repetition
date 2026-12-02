@@ -19,7 +19,7 @@
     <div id="backupBanner" class="info-banner" hidden></div>
     <div class="head">
         <button class="mode-switch" id="modeSwitch" title="本で英単語を学ぶ">📖 本</button>
-        <h1>忘却曲線 英単語 <small>英検 7級〜1級</small> <small class="ver">v27</small></h1>
+        <h1>忘却曲線 英単語 <small>英検 7級〜1級</small> <small class="ver">v28</small></h1>
         <button class="sync-btn off" id="syncBtn" title="Googleアカウントで同期" hidden>☁</button>
     </div>
 
@@ -116,6 +116,12 @@
             <label>1語毎 日本語→英語の回数
                 <input type="number" id="jaEnCopyCount" min="1" max="20" value="1"> 回
             </label>
+            <label>英語タイピング：間違えたら
+                <input type="number" id="enRetryCount" min="0" max="20" value="0"> 回タイピング繰り返し（0＝なし）
+            </label>
+            <label>日本語タイピング：間違えたら
+                <input type="number" id="jaRetryCount" min="0" max="20" value="0"> 回タイピング繰り返し（0＝なし）
+            </label>
             <label><input type="checkbox" id="jaFirst"> 日本語タイピングは最初の意味だけ打つ（例：「を持っている，所持している」→「を持っている」）</label>
             <label><input type="checkbox" id="soundOn"> 効果音</label>
             <label>最初に開くページ
@@ -211,8 +217,8 @@ window.addEventListener("error", function (e) { __errs.push((e.message || "") + 
 <script src="js/data/book_oldwoman.js?v=24"></script>
 <script src="js/data/book_owl.js?v=24"></script>
 <script src="js/config.js?v=24"></script>
-<script src="js/app.js?v=27"></script>
-<script src="js/sync.js?v=27"></script>
+<script src="js/app.js?v=28"></script>
+<script src="js/sync.js?v=28"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 // ファイルの置き忘れ・古いファイルが混ざっているときに、画面に原因を表示する
@@ -220,7 +226,7 @@ window.addEventListener("error", function (e) { __errs.push((e.message || "") + 
   var msg = "";
   var wordsOk = false;
   try { wordsOk = typeof WORDS !== "undefined" && WORDS.length > 0; } catch (e) {}
-  if (typeof APP_VERSION === "undefined" || APP_VERSION !== "v27") {
+  if (typeof APP_VERSION === "undefined" || APP_VERSION !== "v28") {
     msg = "js/app.js が古い、または見つかりません。zipの中身（js・css・index.html）をすべて新しいものに上書きしてください。";
   } else if (!wordsOk) {
     msg = "単語データが読み込めていません。js/data フォルダ（words_7.js など10ファイル）が、フォルダごとアップロードされているか確認してください。";

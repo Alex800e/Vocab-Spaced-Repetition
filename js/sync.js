@@ -155,6 +155,8 @@
       reviewEnJaCopyCount: s.reviewEnJaCopyCount == null ? null : Number(s.reviewEnJaCopyCount),
       learnJaEnCopyCount: s.learnJaEnCopyCount == null ? null : Number(s.learnJaEnCopyCount),
       reviewJaEnCopyCount: s.reviewJaEnCopyCount == null ? null : Number(s.reviewJaEnCopyCount),
+      enRetryCount: s.enRetryCount == null ? null : Number(s.enRetryCount),
+      jaRetryCount: s.jaRetryCount == null ? null : Number(s.jaRetryCount),
       updatedAt: Number(s.flowUpdatedAt) || 0
     };
   }
@@ -173,7 +175,9 @@
       && a.learnEnJaCopyCount === b.learnEnJaCopyCount
       && a.reviewEnJaCopyCount === b.reviewEnJaCopyCount
       && a.learnJaEnCopyCount === b.learnJaEnCopyCount
-      && a.reviewJaEnCopyCount === b.reviewJaEnCopyCount;
+      && a.reviewJaEnCopyCount === b.reviewJaEnCopyCount
+      && a.enRetryCount === b.enRetryCount
+      && a.jaRetryCount === b.jaRetryCount;
   }
   function mergeFlow(localFlow, remoteFlow, mode) {
     if (mode === 'local') return localFlow ? clone(localFlow) : null;

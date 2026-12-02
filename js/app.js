@@ -1,5 +1,5 @@
 'use strict';
-var APP_VERSION = 'v27';
+var APP_VERSION = 'v28';
 
 // ==========================================
 // 定数・記憶モデル
@@ -35,6 +35,9 @@ const DEFAULT_COPY_COUNT = 1;
 const MIN_COPY_COUNT = 1;
 const MAX_COPY_COUNT = 20;
 const COPY_COUNT_PRESETS = [1, 2, 3, 5];
+const DEFAULT_RETRY_COUNT = 0;
+const MIN_RETRY_COUNT = 0;
+const MAX_RETRY_COUNT = 20;
 
 const COPY_MODES = {
   copy:       { short: '英語タイピング',     label: '英語タイピング',                   rowLabel: '英語タイピング回数：',         settingId: 'enCopyCount',   unit: ['en'],       desc: '英語を打つ',         learnProp: 'learnCopyCount',     reviewProp: 'reviewCopyCount',     legacyProp: 'enCopyCount' },
@@ -73,6 +76,31 @@ function sanitizeCopyCount(n) {
   const v = Math.floor(Number(n));
   if (!Number.isFinite(v) || v < MIN_COPY_COUNT) return DEFAULT_COPY_COUNT;
   return Math.min(MAX_COPY_COUNT, v);
+}
+function sanitizeRetryCount(n) {
+  if (n === '' || n == null) return DEFAULT_RETRY_COUNT;
+  const v = Math.floor(Number(n));
+  if (!Number.isFinite(v) || v < MIN_RETRY_COUNT) return DEFAULT_RETRY_COUNT;
+  return Math.min(MAX_RETRY_COUNT, v);
+}
+function getRetryCount(lang) {
+  return sanitizeRetryCount(lang === 'ja' ? state.settings.jaRetryCount : state.settings.enRetryCount);
+}
+function setRetryCount(lang, n) {
+  state.settings[lang === 'ja' ? 'jaRetryCount' : 'enRetryCount'] = sanitizeRetryCount(n);
+  state.settings.flowUpdatedAt = Date.now();
+  saveState();
+}
+function buildRetryPattern(stepKey, missedEn, missedJa) {
+  const cm = COPY_MODES[stepKey] || COPY_MODES.copy;
+  const order = cm.unit[0] === 'ja' ? ['ja', 'en'] : ['en', 'ja'];
+  const out = [];
+  order.forEach(lang => {
+    if (!(lang === 'ja' ? missedJa : missedEn)) return;
+    const n = getRetryCount(lang);
+    for (let i = 0; i < n; i++) out.push(lang);
+  });
+  return out;
 }
 function copyCountProp(kind, stepKey) {
   const m = COPY_MODES[stepKey] || COPY_MODES.copy;
@@ -257,7 +285,7 @@ function defaultState() {
   return {
     syncEpoch: 0,                                  // リセット・インポートをした時刻（端末どうしの同期で、新しいほうを優先する）
     learned: {},                                   // id -> {first, last, S, reviews:[{t, ok, R, S0, S1, mode, hint}]}
-    settings: { mode: 'tap', batchSize: 5, sound: true, jaFirstOnly: true, reviewCat: 'low', level: 'all', theme: 'all', kana: 'grad', voiceMode: 'auto', home: 'words', book: (BOOKS[0] && BOOKS[0].id) || '', learnSteps: DEFAULT_STUDY_STEPS.slice(), reviewSteps: DEFAULT_STUDY_STEPS.slice(), learnCopyCount: DEFAULT_COPY_COUNT, reviewCopyCount: DEFAULT_COPY_COUNT, learnJaCopyCount: DEFAULT_COPY_COUNT, reviewJaCopyCount: DEFAULT_COPY_COUNT, learnEnJaCopyCount: DEFAULT_COPY_COUNT, reviewEnJaCopyCount: DEFAULT_COPY_COUNT, learnJaEnCopyCount: DEFAULT_COPY_COUNT, reviewJaEnCopyCount: DEFAULT_COPY_COUNT, hasCopyJaDefault: true, flowUpdatedAt: 0 },
+    settings: { mode: 'tap', batchSize: 5, sound: true, jaFirstOnly: true, reviewCat: 'low', level: 'all', theme: 'all', kana: 'grad', voiceMode: 'auto', home: 'words', book: (BOOKS[0] && BOOKS[0].id) || '', learnSteps: DEFAULT_STUDY_STEPS.slice(), reviewSteps: DEFAULT_STUDY_STEPS.slice(), learnCopyCount: DEFAULT_COPY_COUNT, reviewCopyCount: DEFAULT_COPY_COUNT, learnJaCopyCount: DEFAULT_COPY_COUNT, reviewJaCopyCount: DEFAULT_COPY_COUNT, learnEnJaCopyCount: DEFAULT_COPY_COUNT, reviewEnJaCopyCount: DEFAULT_COPY_COUNT, learnJaEnCopyCount: DEFAULT_COPY_COUNT, reviewJaEnCopyCount: DEFAULT_COPY_COUNT, enRetryCount: DEFAULT_RETRY_COUNT, jaRetryCount: DEFAULT_RETRY_COUNT, hasCopyJaDefault: true, flowUpdatedAt: 0 },
     version: 3,
     offsetMs: 0,                                   // テスト用の仮想時間
     daily: { date: '', count: 0 }                  // 今日の新規学習数
@@ -299,6 +327,8 @@ function parseSaved(raw) {
     merged.settings[m.learnProp] = sanitizeCopyCount(rawSet[m.learnProp] != null ? rawSet[m.learnProp] : leg);
     merged.settings[m.reviewProp] = sanitizeCopyCount(rawSet[m.reviewProp] != null ? rawSet[m.reviewProp] : leg);
   });
+  merged.settings.enRetryCount = sanitizeRetryCount(rawSet.enRetryCount);
+  merged.settings.jaRetryCount = sanitizeRetryCount(rawSet.jaRetryCount);
   merged.settings.flowUpdatedAt = Number(merged.settings.flowUpdatedAt) || 0;
   if (!rawSet.hasCopyJaDefault) {
     const sameArr = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -897,13 +927,16 @@ function updateLearnStats() {
   }
   if (screen === 'learn' && learn) {
     const cm = COPY_MODES[learn.step] || COPY_MODES.copy;
+    const pat = learn.curPattern || learn.pattern || ['en'];
+    const isRetry = !!learn.retry;
     const cycles = learn.cycles || DEFAULT_COPY_COUNT;
     const unitLen = learn.unitLen || 1;
-    const cycle = Math.floor(learn.rep / unitLen) + 1;
+    const curNum = isRetry ? (learn.rep + 1) : (Math.floor(learn.rep / unitLen) + 1);
+    const totNum = isRetry ? pat.length : cycles;
     const stepInfo = (activeFlow && activeFlow.steps.length > 1)
       ? `　ステップ ${activeFlow.stepIdx + 1}/${activeFlow.steps.length}（${cm.short}）`
       : '';
-    prog = `${stepInfo}　単語 ${Math.min(learn.idx + 1, learn.queue.length)} / ${learn.queue.length}　${Math.min(cycle, cycles)}回目 / ${cycles}${learn.retry ? '（やり直し）' : ''}`;
+    prog = `${stepInfo}　単語 ${Math.min(learn.idx + 1, learn.queue.length)} / ${learn.queue.length}　${Math.min(curNum, totNum)}回目 / ${totNum}${isRetry ? '（やり直し）' : ''}`;
   }
   $('learnStats').textContent = `復習対象 ${due}語 ／ 学習済み ${learnedN} / ${total}語${prog}`;
 }
@@ -1527,6 +1560,10 @@ function syncCopySettingInputs() {
     const el = $(COPY_MODES[k].settingId);
     if (el) el.value = getCopyCount(kind, k);
   });
+  const er = $('enRetryCount');
+  if (er) er.value = getRetryCount('en');
+  const jr = $('jaRetryCount');
+  if (jr) jr.value = getRetryCount('ja');
 }
 
 function renderHome() {
@@ -1649,8 +1686,10 @@ function knLevel(w) {
   if (mode === 'always') return 'full';
   const rec = state.learned[w.id];
   if (rec && rec.B >= 0.5) return 'hidden';
-  const total = (learn && learn.cycles ? learn.cycles : DEFAULT_COPY_COUNT);
-  const cycleIdx = learn ? Math.floor(learn.rep / (learn.unitLen || 1)) : 0;
+  const isRetry = !!(learn && learn.retry);
+  const pat = (learn && (learn.curPattern || learn.pattern)) || ['en'];
+  const total = isRetry ? pat.length : (learn && learn.cycles ? learn.cycles : DEFAULT_COPY_COUNT);
+  const cycleIdx = !learn ? 0 : isRetry ? learn.rep : Math.floor(learn.rep / (learn.unitLen || 1));
   return cycleIdx === 0 ? 'full' : cycleIdx < total - 1 ? 'light' : 'hidden';
 }
 function knHTML(kn) {
@@ -1738,13 +1777,16 @@ function runFlowStep(idx, isFirst) {
     learn = {
       ids: activeFlow.ids.slice(),
       queue: activeFlow.ids.slice(),
+      queuePatterns: null,
       step,
       pattern,
+      curPattern: pattern,
       cycles,
       unitLen: cm.unit.length,
       idx: 0,
       rep: 0,
-      wordMissed: false,
+      wordMissedEn: false,
+      wordMissedJa: false,
       missed: [],
       retry: false,
       cat: activeFlow.cat,
@@ -1759,10 +1801,26 @@ function runFlowStep(idx, isFirst) {
       const restNote = rest.length
         ? `<br>打ち終わったら、続けて「${rest.map(m => stepLabel(m, activeFlow.copyCounts)).join('」→「')}」で練習します。`
         : '';
+      const enR = getRetryCount('en'), jaR = getRetryCount('ja');
+      const usesEn = cm.unit.indexOf('en') >= 0, usesJa = cm.unit.indexOf('ja') >= 0;
+      const hasRetry = (usesEn && enR > 0) || (usesJa && jaR > 0);
+      let retryNote = '間違えても最後の打ち直しはありません。';
+      if (hasRetry) {
+        if (usesEn && usesJa) {
+          retryNote = `間違えた単語は、最後に打ち直します（英語：${enR > 0 ? enR + '回' : 'なし'}／日本語：${jaR > 0 ? jaR + '回' : 'なし'}）。`;
+        } else if (usesEn) {
+          retryNote = `間違えた単語は、最後に英語を${enR}回打ち直します。`;
+        } else {
+          retryNote = `間違えた単語は、最後に日本語を${jaR}回打ち直します。`;
+        }
+      }
+      const recNote = hasRetry
+        ? '間違えずに打ち終えた単語から、順に学習記録に残ります。'
+        : '打ち終えた単語から、順に学習記録に残ります。';
       renderMsg(`${activeFlow.ids.length}単語を${cm.label}で覚えます`,
         `1つの単語につき<b>${cycles}回</b>、「${cm.desc}」練習をします。<br>
-         間違えた単語は、最後にもう一度（${cycles}回）打ちます。<br>
-         間違えずに打ち終えた単語から、順に学習記録に残ります。${restNote}`,
+         ${retryNote}<br>
+         ${recNote}${restNote}`,
         'はじめる', nextLearnItem);
     } else {
       nextLearnItem();
@@ -1801,21 +1859,25 @@ function renderMsg(title, body, btn, onNext) {
 }
 
 function nextLearnItem() {
-  updateLearnStats();
   if (learn.idx >= learn.queue.length) {
     if (learn.missed.length) {
-      const n = learn.missed.length;
-      learn.queue = learn.missed.slice();
+      const items = learn.missed.slice();
+      learn.queue = items.map(x => x.id);
+      learn.queuePatterns = items.map(x => x.pattern);
       learn.missed = [];
       learn.idx = 0;
       learn.rep = 0;
       learn.retry = true;
-      return renderMsg('間違えた単語をもう一度', `間違えた${n}語を、間違えずに打てるまで繰り返します。`, 'つづける', nextLearnItem);
+      learn.curPattern = learn.queuePatterns[0];
+      updateLearnStats();
+      return renderMsg('間違えた単語をもう一度', `間違えた${items.length}語を、間違えずに打てるまで繰り返します。`, 'つづける', nextLearnItem);
     }
     return finishLearn();
   }
   const id = learn.queue[learn.idx];
-  cur = { phase: 'q', copy: learn.pattern[learn.rep], word: BY_ID[id], mistake: false, completed: false, composing: false, compStart: 0 };
+  learn.curPattern = learn.queuePatterns ? learn.queuePatterns[learn.idx] : learn.pattern;
+  updateLearnStats();
+  cur = { phase: 'q', copy: learn.curPattern[learn.rep], word: BY_ID[id], mistake: false, completed: false, composing: false, compStart: 0 };
   renderCard();
 }
 
@@ -1851,9 +1913,13 @@ function startPractice(ids, modes) {
 
 function renderCopy() {
   const w = cur.word, lang = cur.copy;
+  const pat = learn.curPattern || learn.pattern;
+  const isRetry = !!learn.retry;
   const cycles = learn.cycles || DEFAULT_COPY_COUNT;
   const unitLen = learn.unitLen || 1;
-  const cycle = Math.floor(learn.rep / unitLen) + 1;
+  const curNum = isRetry ? (learn.rep + 1) : (Math.floor(learn.rep / unitLen) + 1);
+  const totNum = isRetry ? pat.length : cycles;
+  const mixed = pat.indexOf('en') >= 0 && pat.indexOf('ja') >= 0;
   cur.layout = lang === 'en' ? layoutOf(w.en) : jaTarget(w);
   cur.isSlot = lang === 'en' ? (c => /[A-Za-z]/.test(c)) : isJaSlot;
   cur.tchars = lang === 'en'
@@ -1867,7 +1933,7 @@ function renderCopy() {
     ? `<span class="hl">${rubyHTML(w, 0, first.length)}</span><span class="dim">${rubyHTML(w, first.length, w.ja.length)}</span>`
     : jaHTML(w);
   const cm = COPY_MODES[learn.step] || COPY_MODES.copy;
-  const stageTxt = `${cycle}回目／${cycles}　${cm.short}（${lang === 'en' ? '英語を打つ' : '日本語を打つ'}）`;
+  const stageTxt = `${curNum}回目／${totNum}　${cm.short}（${lang === 'en' ? '英語を打つ' : '日本語を打つ'}）`;
 
   cardEl.innerHTML = `
     <div class="tag-line"><span class="tag new">${stageTxt}</span>${learn.retry ? '<span class="tag soft">やり直し</span>' : ''}</div>
@@ -1884,8 +1950,8 @@ function renderCopy() {
     <div class="slots" id="slots"></div>
     <input id="typeInput" class="type-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${lang === 'en' ? 'ここに入力' : 'ここに入力（日本語）'}">
     <div class="rep-box" id="repBox">
-      <div class="rep-text">${cycle}回目 / ${cycles}回${unitLen > 1 ? `（${lang === 'en' ? '英語' : '日本語'}）` : ''}</div>
-      <div class="rep-dots">${learn.pattern.map((p, i) => `<span class="rep-dot${i < learn.rep ? ' done' : i === learn.rep ? ' now' : ''}">${unitLen > 1 ? (p === 'en' ? '英' : '日') : (i + 1)}</span>`).join('')}</div>
+      <div class="rep-text">${curNum}回目 / ${totNum}回${(mixed || (!isRetry && unitLen > 1)) ? `（${lang === 'en' ? '英語' : '日本語'}）` : ''}</div>
+      <div class="rep-dots">${pat.map((p, i) => `<span class="rep-dot${i < learn.rep ? ' done' : i === learn.rep ? ' now' : ''}">${mixed ? (p === 'en' ? '英' : '日') : (i + 1)}</span>`).join('')}</div>
       <div class="rep-sub">単語 ${Math.min(learn.idx + 1, learn.queue.length)} / ${learn.queue.length}${learn.retry ? '（やり直し）' : ''}</div>
     </div>
     <div class="msg" id="msg"></div>`;
@@ -1977,16 +2043,24 @@ function completeCopy() {
   updateCopy();
   beep(880, 0.12);
   autoSpeak(me.word);
-  if (me.mistake) learn.wordMissed = true;
+  if (me.mistake) {
+    if (me.copy === 'ja') learn.wordMissedJa = true;
+    else learn.wordMissedEn = true;
+  }
   setTimeout(() => {
     if (cur !== me || !learn) return;
     learn.rep++;
-    if (learn.rep >= learn.pattern.length) {
-      if (learn.wordMissed && learn.missed.indexOf(me.word.id) < 0) learn.missed.push(me.word.id);
-      if (!learn.wordMissed) recordLearned(me.word.id);
+    const pat = learn.curPattern || learn.pattern;
+    if (learn.rep >= pat.length) {
+      const retryPat = buildRetryPattern(learn.step, learn.wordMissedEn, learn.wordMissedJa);
+      if (retryPat.length && !learn.missed.some(x => x.id === me.word.id)) {
+        learn.missed.push({ id: me.word.id, pattern: retryPat });
+      }
+      if (!retryPat.length) recordLearned(me.word.id);
       learn.rep = 0;
       learn.idx++;
-      learn.wordMissed = false;
+      learn.wordMissedEn = false;
+      learn.wordMissedJa = false;
     }
     nextLearnItem();
   }, 750);
@@ -2418,6 +2492,8 @@ function importData(ev) {
           state.settings[m.learnProp] = sanitizeCopyCount(rawSet[m.learnProp] != null ? rawSet[m.learnProp] : leg);
           state.settings[m.reviewProp] = sanitizeCopyCount(rawSet[m.reviewProp] != null ? rawSet[m.reviewProp] : leg);
         });
+        state.settings.enRetryCount = sanitizeRetryCount(rawSet.enRetryCount);
+        state.settings.jaRetryCount = sanitizeRetryCount(rawSet.jaRetryCount);
         state.settings.flowUpdatedAt = Number(state.settings.flowUpdatedAt) || Date.now();
         state.syncEpoch = Date.now();
         reconcileTwins();
@@ -2644,6 +2720,15 @@ COPY_STEP_KEYS.forEach(k => {
     if (screen === 'home') renderHome();
   });
 });
+[['enRetryCount', 'en'], ['jaRetryCount', 'ja']].forEach(([id, lang]) => {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener('change', ev => {
+    const v = sanitizeRetryCount(ev.target.value);
+    ev.target.value = v;
+    setRetryCount(lang, v);
+  });
+});
 $('jaFirst').addEventListener('change', ev => {
   state.settings.jaFirstOnly = ev.target.checked;
   saveState();
@@ -2722,6 +2807,8 @@ window.KB7 = {
         if (flow[m.learnProp] != null) state.settings[m.learnProp] = sanitizeCopyCount(flow[m.learnProp]);
         if (flow[m.reviewProp] != null) state.settings[m.reviewProp] = sanitizeCopyCount(flow[m.reviewProp]);
       });
+      if (flow.enRetryCount != null) state.settings.enRetryCount = sanitizeRetryCount(flow.enRetryCount);
+      if (flow.jaRetryCount != null) state.settings.jaRetryCount = sanitizeRetryCount(flow.jaRetryCount);
       if (flow.updatedAt != null) state.settings.flowUpdatedAt = Number(flow.updatedAt) || 0;
     }
     reconcileTwins();
