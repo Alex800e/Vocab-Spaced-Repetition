@@ -360,7 +360,7 @@ rt { font-size: 0.45em; color: #9ca3af; font-weight: normal; letter-spacing: 0; 
 /* ===== 3回打ちの進み具合 ===== */
 .rep-box { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 4px; }
 .rep-text { font-size: 20px; font-weight: bold; color: var(--primary); }
-.rep-dots { display: flex; gap: 10px; }
+.rep-dots { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .rep-dot { width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; font-weight: bold; background: #e5e7eb; color: #9ca3af; }
 .rep-dot.done { background: var(--success); color: white; }
 .rep-dot.now { background: var(--primary); color: white; box-shadow: 0 0 0 4px rgba(79,70,229,.25); }
