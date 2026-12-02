@@ -142,11 +142,46 @@
     });
     return { learned, epoch: le, mode: 'merge' };
   }
-  const payloadOf = st => ({ app: 'kb7', schema: 1, version: st.version, epoch: st.syncEpoch || 0, savedAt: Date.now(), learned: st.learned });
+  function flowOf(st) {
+    const s = (st && st.settings) || {};
+    return {
+      learnSteps: Array.isArray(s.learnSteps) ? s.learnSteps.slice() : null,
+      reviewSteps: Array.isArray(s.reviewSteps) ? s.reviewSteps.slice() : null,
+      learnCopyCount: s.learnCopyCount == null ? null : Number(s.learnCopyCount),
+      reviewCopyCount: s.reviewCopyCount == null ? null : Number(s.reviewCopyCount),
+      learnJaCopyCount: s.learnJaCopyCount == null ? null : Number(s.learnJaCopyCount),
+      reviewJaCopyCount: s.reviewJaCopyCount == null ? null : Number(s.reviewJaCopyCount),
+      updatedAt: Number(s.flowUpdatedAt) || 0
+    };
+  }
+  function sameArr(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return a === b;
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  }
+  function sameFlow(a, b) {
+    if (!a || !b) return !a && !b;
+    return sameArr(a.learnSteps, b.learnSteps)
+      && sameArr(a.reviewSteps, b.reviewSteps)
+      && a.learnCopyCount === b.learnCopyCount
+      && a.reviewCopyCount === b.reviewCopyCount
+      && a.learnJaCopyCount === b.learnJaCopyCount
+      && a.reviewJaCopyCount === b.reviewJaCopyCount;
+  }
+  function mergeFlow(localFlow, remoteFlow, mode) {
+    if (mode === 'local') return localFlow ? clone(localFlow) : null;
+    if (mode === 'remote') return remoteFlow ? clone(remoteFlow) : (localFlow ? clone(localFlow) : null);
+    if (!remoteFlow) return localFlow ? clone(localFlow) : null;
+    if (!localFlow) return clone(remoteFlow);
+    return (Number(remoteFlow.updatedAt) || 0) > (Number(localFlow.updatedAt) || 0)
+      ? clone(remoteFlow)
+      : clone(localFlow);
+  }
+  const payloadOf = st => ({ app: 'kb7', schema: 1, version: st.version, epoch: st.syncEpoch || 0, savedAt: Date.now(), learned: st.learned, flow: flowOf(st) });
 
   // ---------- 同期の本体 ----------
   async function syncNow(manual) {
     if (!CLIENT_ID || !meta.linked || !K()) return;
+    if (!manual && !tokenValid()) return;
     if (busy) { queued = true; return; }
     busy = true;
     setStatus('syncing', '同期中…');
@@ -169,18 +204,22 @@
         K().migrateState(tmp);                      // 古い形式の記録も取り込めるようにする
         remoteLearned = tmp.learned;
       }
+      const remoteFlow = (remote && remote.flow && typeof remote.flow === 'object') ? remote.flow : null;
+      const localFlow = flowOf(st);
       let result = { learned: st.learned, epoch: st.syncEpoch || 0, mode: 'local' };
       if (remoteLearned) result = merge({ learned: st.learned, epoch: st.syncEpoch || 0 }, { learned: remoteLearned, epoch: remote.epoch || 0 });
-      // この端末の記録が変わるとき
-      if (!sameLearned(result.learned, st.learned) || result.epoch !== (st.syncEpoch || 0)) {
+      const resultFlow = mergeFlow(localFlow, remoteFlow, result.mode);
+      // この端末の記録または流れ設定が変わるとき
+      if (!sameLearned(result.learned, st.learned) || result.epoch !== (st.syncEpoch || 0) || (resultFlow && !sameFlow(resultFlow, localFlow))) {
         if (result.mode === 'remote' && Object.keys(st.learned).length) {
           try { localStorage.setItem('kb7_state_v1_presync', JSON.stringify(st)); } catch (e) { /* 無視 */ }   // 置き換える前の記録を退避
         }
-        K().applyRemote(result.learned, result.epoch);
+        K().applyRemote(result.learned, result.epoch, resultFlow);
       }
-      // Drive の記録と違うとき（またはファイルが無いとき）はアップロード
+      // Drive の記録や流れ設定と違うとき（またはファイルが無いとき）はアップロード
       const now = K().getState();
-      if (!remote || !sameLearned(now.learned, remoteLearned || {}) || (now.syncEpoch || 0) !== (remote.epoch || 0)) {
+      const nowFlow = flowOf(now);
+      if (!remote || !sameLearned(now.learned, remoteLearned || {}) || (now.syncEpoch || 0) !== (remote.epoch || 0) || !sameFlow(nowFlow, remoteFlow)) {
         meta.fileId = await upload(file ? file.id : null, payloadOf(now), prompt);
       }
       meta.lastSync = Date.now();
@@ -241,16 +280,16 @@
   }
 
   // ---------- 自動で動かす仕組み ----------
-  window.KB7_onSaved = () => { if (CLIENT_ID && meta.linked) schedule(15000); };      // 学習するたびに、少しまとめてアップロード
+  // トークンが有効な間だけ自動同期する（初回表示時や画面タップ時に自動でGoogleログインしない）
+  window.KB7_onSaved = () => {
+    if (!CLIENT_ID || !meta.linked) return;
+    if (tokenValid()) schedule(15000);
+  };
   setInterval(() => { if (meta.linked && tokenValid()) syncNow(false); }, 5 * 60 * 1000); // 5分ごとに、ほかの端末の記録を確認
   document.addEventListener('visibilitychange', () => {
-    if (!meta.linked || !CLIENT_ID) return;
-    if (document.visibilityState === 'hidden') { if (dirty() && tokenValid()) syncNow(false); }
+    if (!meta.linked || !CLIENT_ID || !tokenValid()) return;
+    if (document.visibilityState === 'hidden') { if (dirty()) syncNow(false); }
     else syncNow(false);
-  });
-  // 画面を触った最初のタイミングで、ログインを自動で再開する（ブラウザのポップアップ制限に引っかからないため）
-  document.addEventListener('pointerdown', () => {
-    if (CLIENT_ID && meta.linked && !tokenValid() && !busy && Date.now() - lastTokenTry > 60000) syncNow(false);
   });
 
   // ---------- 画面とのつなぎ ----------
@@ -264,7 +303,7 @@
     const de = $('btnGDelete');
     if (de) { de.hidden = !CLIENT_ID; de.addEventListener('click', deleteRemote); }
     if (!CLIENT_ID) { setStatus('off', '同期は未設定です（js/config.js にGoogleのクライアントIDを入れると使えます。手順は README.md にあります）。'); return; }
-    if (meta.linked) { setStatus('need', 'Googleアカウントと同期中…（最初に画面をタップすると再開します）'); setTimeout(() => syncNow(false), 1500); }
+    if (meta.linked) setStatus('need', '同期を再開するには、☁ または「今すぐ同期」をクリックしてください。');
     else setStatus('off', 'ログインすると、学習記録がほかの端末とも共有されます。');
   }
   window.KB7_sync = { syncNow, login, logout, deleteRemote, merge, getMeta: () => meta, tokenValid };
