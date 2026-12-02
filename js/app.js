@@ -1,5 +1,5 @@
 'use strict';
-var APP_VERSION = 'v29';
+var APP_VERSION = 'v30';
 
 // ==========================================
 // 定数・記憶モデル
@@ -1494,10 +1494,11 @@ function flowCustomizerHTML(kind) {
       </div>
       ${open ? `
         <div class="flow-editor">
-          <div class="flow-sec-label">現在の順番（← → で並び替え、× で削除）</div>
+          <div class="flow-sec-label">現在の順番（ドラッグまたは ← → で並び替え、× で削除）</div>
           <div class="flow-list">
             ${steps.length ? steps.map((k, i) => `
-              <div class="flow-item">
+              <div class="flow-item" draggable="true" data-flow-idx="${i}">
+                <span class="flow-grip" aria-hidden="true">⋮⋮</span>
                 <span class="flow-num">${i + 1}</span>
                 <span class="flow-name" data-step-key="${k}">${esc(stepShort(k, counts))}</span>
                 <span class="flow-acts">
@@ -2670,6 +2671,81 @@ document.addEventListener('click', ev => {
       return;
     }
   }
+});
+
+let dragFlow = null;
+function clearFlowDropMarks() {
+  document.querySelectorAll('.flow-item.drop-before, .flow-item.drop-after, .flow-item.dragging').forEach(el => {
+    el.classList.remove('drop-before', 'drop-after', 'dragging');
+  });
+}
+function flowDropTarget(list, clientX, clientY) {
+  const items = Array.from(list.querySelectorAll('.flow-item'));
+  let best = null, bestDist = Infinity;
+  items.forEach(el => {
+    const r = el.getBoundingClientRect();
+    const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+    const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+    const d = dx * dx + dy * dy;
+    if (d < bestDist) { bestDist = d; best = el; }
+  });
+  return best;
+}
+document.addEventListener('dragstart', ev => {
+  const item = ev.target.closest('.flow-item');
+  if (!item) return;
+  if (ev.target.closest('button')) { ev.preventDefault(); return; }
+  const box = item.closest('[data-flow-kind]');
+  if (!box) return;
+  dragFlow = { kind: box.dataset.flowKind, fromIdx: Number(item.dataset.flowIdx) };
+  ev.dataTransfer.effectAllowed = 'move';
+  ev.dataTransfer.setData('text/plain', String(dragFlow.fromIdx));
+  requestAnimationFrame(() => item.classList.add('dragging'));
+});
+document.addEventListener('dragover', ev => {
+  if (!dragFlow) return;
+  const box = ev.target.closest('[data-flow-kind]');
+  if (!box || box.dataset.flowKind !== dragFlow.kind) return;
+  const list = box.querySelector('.flow-list');
+  if (!list || !list.contains(ev.target)) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = 'move';
+  const target = ev.target.closest('.flow-item') || flowDropTarget(list, ev.clientX, ev.clientY);
+  box.querySelectorAll('.flow-item.drop-before, .flow-item.drop-after').forEach(el => {
+    el.classList.remove('drop-before', 'drop-after');
+  });
+  if (!target || Number(target.dataset.flowIdx) === dragFlow.fromIdx) return;
+  const r = target.getBoundingClientRect();
+  target.classList.add(ev.clientX >= r.left + r.width / 2 ? 'drop-after' : 'drop-before');
+});
+document.addEventListener('drop', ev => {
+  if (!dragFlow) return;
+  const box = ev.target.closest('[data-flow-kind]');
+  if (!box || box.dataset.flowKind !== dragFlow.kind) return;
+  const list = box.querySelector('.flow-list');
+  if (!list || !list.contains(ev.target)) return;
+  ev.preventDefault();
+  const target = ev.target.closest('.flow-item') || flowDropTarget(list, ev.clientX, ev.clientY);
+  const { kind, fromIdx } = dragFlow;
+  dragFlow = null;
+  clearFlowDropMarks();
+  if (!target) return;
+  const targetIdx = Number(target.dataset.flowIdx);
+  if (!Number.isFinite(fromIdx) || !Number.isFinite(targetIdx) || fromIdx === targetIdx) return;
+  const r = target.getBoundingClientRect();
+  let toIdx = ev.clientX >= r.left + r.width / 2 ? targetIdx + 1 : targetIdx;
+  const steps = getStudySteps(kind).slice();
+  if (fromIdx < 0 || fromIdx >= steps.length) return;
+  const [moved] = steps.splice(fromIdx, 1);
+  if (fromIdx < toIdx) toIdx--;
+  if (toIdx === fromIdx) return;
+  steps.splice(toIdx, 0, moved);
+  setStudySteps(kind, steps);
+  if (screen === 'home') renderHome();
+});
+document.addEventListener('dragend', () => {
+  dragFlow = null;
+  clearFlowDropMarks();
 });
 
 $('backHome').addEventListener('click', () => {

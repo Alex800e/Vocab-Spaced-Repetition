@@ -515,7 +515,15 @@ body.book-mode .tab.active { color: #b45309; border-bottom-color: #b45309; }
     border-radius: 8px;
     padding: 5px 8px;
     font-size: 13px;
+    cursor: grab;
+    user-select: none;
+    transition: opacity .15s, box-shadow .12s;
 }
+.flow-item:active { cursor: grabbing; }
+.flow-item.dragging { opacity: .4; }
+.flow-item.drop-before { box-shadow: -3px 0 0 var(--primary); }
+.flow-item.drop-after { box-shadow: 3px 0 0 var(--primary); }
+.flow-grip { color: #818cf8; font-size: 12px; letter-spacing: -1px; line-height: 1; }
 .flow-num {
     width: 20px; height: 20px;
     border-radius: 50%;
