@@ -1856,7 +1856,7 @@ function renderChoose(note) {
       : '再学習として記録しました（思い出しやすさが100%に戻り、定着度が少し上がりました）。'}</div>
     <div class="choose">
       <button class="btn-success big" id="chNext" ${nextIds.length ? '' : 'disabled'}>${nextIds.length
-        ? `次の${nextIds.length}単語を${nextVerb}${isNew ? '' : `（${CAT_LABEL[cat]}）`}`
+        ? `次の${nextIds.length}単語を${nextVerb}${isNew ? '' : `（${CAT_LABEL[cat]}）`} [Enter]`
         : (isNew ? '未学習の単語はありません' : `${CAT_LABEL[cat]}の残りはありません`)}</button>
       <div class="choose-title">この${ids.length}単語を練習する（練習の結果は記録されません）</div>
       <div class="btn-group">
@@ -2487,8 +2487,17 @@ document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') closeDetail();
     return;
   }
-  if ($('tab-learn').hidden || !cur) return;
+  if ($('tab-learn').hidden) return;
   const tag = document.activeElement && document.activeElement.tagName;
+  if (screen === 'choose' && ev.key === 'Enter' && !ev.isComposing && tag !== 'INPUT' && tag !== 'SELECT') {
+    const btn = $('chNext');
+    if (btn && !btn.disabled) {
+      ev.preventDefault();
+      btn.click();
+    }
+    return;
+  }
+  if (!cur) return;
   if (cur.phase === 'msg' && ev.key === 'Enter') {
     ev.preventDefault();
     cur.onNext();
