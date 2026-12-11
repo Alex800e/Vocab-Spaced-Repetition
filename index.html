@@ -10,7 +10,7 @@
     <meta name="description" content="忘却曲線 英単語は、英検7級〜1級の英単語や物語に出てくる英単語を、忘却曲線にもとづいて学べる学習アプリです。">
     <!-- Google Search Console で「HTMLタグ」で所有権を確認する場合は、ここに表示されたタグを貼ります（例）
          <meta name="google-site-verification" content="表示されたコード"> -->
-    <link rel="stylesheet" href="css/style.css?v=24">
+    <link rel="stylesheet" href="css/style.css?v=25">
 </head>
 <body>
 
@@ -19,7 +19,7 @@
     <div id="backupBanner" class="info-banner" hidden></div>
     <div class="head">
         <button class="mode-switch" id="modeSwitch" title="本で英単語を学ぶ">📖 本</button>
-        <h1>忘却曲線 英単語 <small>英検 7級〜1級</small> <small class="ver">v24</small></h1>
+        <h1>忘却曲線 英単語 <small>英検 7級〜1級</small> <small class="ver">v25</small></h1>
         <button class="sync-btn off" id="syncBtn" title="Googleアカウントで同期" hidden>☁</button>
     </div>
 
@@ -199,7 +199,7 @@ window.addEventListener("error", function (e) { __errs.push((e.message || "") + 
 <script src="js/data/book_oldwoman.js?v=24"></script>
 <script src="js/data/book_owl.js?v=24"></script>
 <script src="js/config.js?v=24"></script>
-<script src="js/app.js?v=24"></script>
+<script src="js/app.js?v=25"></script>
 <script src="js/sync.js?v=24"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
@@ -208,7 +208,7 @@ window.addEventListener("error", function (e) { __errs.push((e.message || "") + 
   var msg = "";
   var wordsOk = false;
   try { wordsOk = typeof WORDS !== "undefined" && WORDS.length > 0; } catch (e) {}
-  if (typeof APP_VERSION === "undefined" || APP_VERSION !== "v24") {
+  if (typeof APP_VERSION === "undefined" || APP_VERSION !== "v25") {
     msg = "js/app.js が古い、または見つかりません。zipの中身（js・css・index.html）をすべて新しいものに上書きしてください。";
   } else if (!wordsOk) {
     msg = "単語データが読み込めていません。js/data フォルダ（words_7.js など10ファイル）が、フォルダごとアップロードされているか確認してください。";

@@ -1,5 +1,5 @@
 'use strict';
-var APP_VERSION = 'v24';
+var APP_VERSION = 'v25';
 
 // ==========================================
 // 定数・記憶モデル
@@ -26,6 +26,43 @@ const MODE_LABEL = {};
 MODES.forEach(m => MODE_LABEL[m.key] = m.label);
 MODE_LABEL.copy = 'タイピング学習';
 MODE_LABEL.match = '意味クイズ';
+MODE_LABEL.custom = 'カスタム復習';
+
+const STUDY_STEPS = [
+  { key: 'copy',  label: '3回英語をタイピング', short: '3回タイピング' },
+  { key: 'match', label: '意味クイズ', short: '意味クイズ' },
+  { key: 'tap',   label: '並び替え', short: '並び替え' },
+  { key: 'fill',  label: '文字埋め', short: '文字埋め' },
+  { key: 'hint',  label: '最初の文字ヒント＋タイピング', short: 'ヒント＋タイピング' },
+  { key: 'type',  label: '完全タイピング', short: '完全タイピング' },
+  { key: 'card',  label: 'カード', short: 'カード' }
+];
+const STUDY_STEP_MAP = {};
+STUDY_STEPS.forEach(s => STUDY_STEP_MAP[s.key] = s);
+const DEFAULT_STUDY_STEPS = ['copy', 'match', 'tap', 'fill', 'type', 'match'];
+const MAX_STUDY_STEPS = 10;
+const FLOW_PRESETS = {
+  default: DEFAULT_STUDY_STEPS,
+  practice: ['tap', 'fill', 'type'],
+  quick: ['match', 'type'],
+  clear: []
+};
+
+function sanitizeSteps(arr, allowEmpty) {
+  if (!Array.isArray(arr)) return DEFAULT_STUDY_STEPS.slice();
+  const out = arr.filter(k => !!STUDY_STEP_MAP[k]).slice(0, MAX_STUDY_STEPS);
+  if (!out.length && !allowEmpty) return DEFAULT_STUDY_STEPS.slice();
+  return out;
+}
+function getStudySteps(kind) {
+  const prop = kind === 'review' ? 'reviewSteps' : 'learnSteps';
+  return sanitizeSteps(state.settings[prop], true);
+}
+function setStudySteps(kind, steps) {
+  const prop = kind === 'review' ? 'reviewSteps' : 'learnSteps';
+  state.settings[prop] = sanitizeSteps(steps, true);
+  saveState();
+}
 
 // ==========================================
 // 単語データ（js/data/words_*.js を級ごとに読み込んで1つにまとめる）
@@ -152,7 +189,7 @@ function defaultState() {
   return {
     syncEpoch: 0,                                  // リセット・インポートをした時刻（端末どうしの同期で、新しいほうを優先する）
     learned: {},                                   // id -> {first, last, S, reviews:[{t, ok, R, S0, S1, mode, hint}]}
-    settings: { mode: 'tap', batchSize: 5, sound: true, jaFirstOnly: true, reviewCat: 'low', level: 'all', theme: 'all', kana: 'grad', voiceMode: 'auto', home: 'words', book: (BOOKS[0] && BOOKS[0].id) || '' },
+    settings: { mode: 'tap', batchSize: 5, sound: true, jaFirstOnly: true, reviewCat: 'low', level: 'all', theme: 'all', kana: 'grad', voiceMode: 'auto', home: 'words', book: (BOOKS[0] && BOOKS[0].id) || '', learnSteps: DEFAULT_STUDY_STEPS.slice(), reviewSteps: DEFAULT_STUDY_STEPS.slice() },
     version: 3,
     offsetMs: 0,                                   // テスト用の仮想時間
     daily: { date: '', count: 0 }                  // 今日の新規学習数
@@ -184,7 +221,10 @@ function parseSaved(raw) {
   const s = JSON.parse(raw);
   if (!(s && typeof s.learned === 'object' && s.learned)) throw new Error('形式が違います');
   migrateState(s);
-  return Object.assign(base, s, { settings: Object.assign(base.settings, s.settings || {}) });
+  const merged = Object.assign(base, s, { settings: Object.assign(base.settings, s.settings || {}) });
+  merged.settings.learnSteps = sanitizeSteps(merged.settings.learnSteps, false);
+  merged.settings.reviewSteps = sanitizeSteps(merged.settings.reviewSteps, false);
+  return merged;
 }
 function loadState() {
   let raw = null;
@@ -341,14 +381,14 @@ function learnNew(id) {
   saveState();
 }
 
-// 再学習（タイピングで打ち直した）: 思い出しやすさが100%に戻り、定着度が少し上がる
-function restudy(id) {
+// 再学習（復習で学び直した）: 思い出しやすさが100%に戻り、定着度が少し上がる
+function restudy(id, mode) {
   const rec = state.learned[id];
   if (!rec) return;
   const t = now();
   const R = retention(rec, t);
   const e = evolve(rec.B, rec.S, R, 'restudy');
-  rec.reviews.push({ t, ok: true, R, B0: rec.B, B1: e.B1, S0: rec.S, S1: e.S1, mode: 'copy', hint: false, restudy: true });
+  rec.reviews.push({ t, ok: true, R, B0: rec.B, B1: e.B1, S0: rec.S, S1: e.S1, mode: mode || 'copy', hint: false, restudy: true });
   rec.last = t;
   rec.B = e.B1;
   rec.S = e.S1;
@@ -721,10 +761,11 @@ function nextDueInfo() {
 let screen = 'home';
 let learn = null;        // タイピング学習の進行状況
 let lastBatch = null;    // 直前に覚えた単語
+let activeFlow = null;   // カスタマイズした学習・復習フローの進行状況
 
 function curMode() { return (screen === 'quiz' && session && session.mode) || state.settings.mode; }
 function startSession(items, opts) {
-  session = { mode: opts && opts.mode, queue: items, i: 0, ok: 0, ng: 0, learned: 0, total: items.length, practiceBatch: !!(opts && opts.practiceBatch), practiceIds: opts && opts.practiceIds, chainRest: (opts && opts.chainRest) || [] };
+  session = { mode: opts && opts.mode, queue: items, i: 0, ok: 0, ng: 0, learned: 0, total: items.length, practiceBatch: !!(opts && opts.practiceBatch), practiceIds: opts && opts.practiceIds, chainRest: (opts && opts.chainRest) || [], fromFlow: !!(opts && opts.fromFlow) };
   screen = 'quiz';
   learn = null;
   setChrome();
@@ -766,8 +807,18 @@ function updateLearnStats() {
   });
   const total = viewMode === 'book' ? baseList().length : scopeCount(state.settings.level, state.settings.theme);
   let prog = '';
-  if (screen === 'quiz' && session.total) prog = `　進行 ${Math.min(session.i + 1, session.total)} / ${session.total}`;
-  if (screen === 'learn' && learn) prog = `　単語 ${Math.min(learn.idx + 1, learn.queue.length)} / ${learn.queue.length}　${Math.min(learn.rep + 1, COPY_PATTERN.length)}回目 / ${COPY_PATTERN.length}${learn.retry ? '（やり直し）' : ''}`;
+  if (screen === 'quiz' && session.total) {
+    const stepInfo = (session.fromFlow && activeFlow && activeFlow.steps.length > 1)
+      ? `　ステップ ${activeFlow.stepIdx + 1}/${activeFlow.steps.length}（${STUDY_STEP_MAP[curMode()] ? STUDY_STEP_MAP[curMode()].short : (MODE_LABEL[curMode()] || curMode())}）`
+      : '';
+    prog = `${stepInfo}　進行 ${Math.min(session.i + 1, session.total)} / ${session.total}`;
+  }
+  if (screen === 'learn' && learn) {
+    const stepInfo = (activeFlow && activeFlow.steps.length > 1)
+      ? `　ステップ ${activeFlow.stepIdx + 1}/${activeFlow.steps.length}`
+      : '';
+    prog = `${stepInfo}　単語 ${Math.min(learn.idx + 1, learn.queue.length)} / ${learn.queue.length}　${Math.min(learn.rep + 1, COPY_PATTERN.length)}回目 / ${COPY_PATTERN.length}${learn.retry ? '（やり直し）' : ''}`;
+  }
   $('learnStats').textContent = `復習対象 ${due}語 ／ 学習済み ${learnedN} / ${total}語${prog}`;
 }
 
@@ -845,10 +896,8 @@ function revealCard() {
 }
 function cardAnswer(ok) {
   if (!cur || cur.phase !== 'q' || !cur.revealed) return;
-  if (!cur.practice) {
-    applyReview(cur.word.id, ok, 'card', false);
-    ok ? session.ok++ : session.ng++;
-  }
+  if (!cur.practice) applyReview(cur.word.id, ok, 'card', false);
+  ok ? session.ok++ : session.ng++;
   goNext();
 }
 
@@ -1228,6 +1277,15 @@ function renderResult() {
 }
 
 function renderDone() {
+  if (session.fromFlow && activeFlow) {
+    const note = `${MODE_LABEL[curMode()]}おわり：正解 ${session.ok} / ${session.ok + session.ng}`;
+    const nextIdx = activeFlow.stepIdx + 1;
+    if (nextIdx < activeFlow.steps.length) {
+      const nextStep = activeFlow.steps[nextIdx];
+      return renderMsg(note, `次は「${STUDY_STEP_MAP[nextStep].label}」です。`, 'つづける', () => runFlowStep(nextIdx, false));
+    }
+    return finishFlow(note);
+  }
   if (session.practiceBatch) {
     const note = `${MODE_LABEL[curMode()]}おわり：正解 ${session.ok} / ${session.ok + session.ng}`;
     const rest = session.chainRest || [];
@@ -1282,53 +1340,118 @@ function bindBatchInput(onChange) {
   });
 }
 
+let flowEditorOpen = { learn: false, review: false };
+
+function flowSummaryText(steps) {
+  return steps.length ? steps.map(k => STUDY_STEP_MAP[k].short).join(' → ') : '未設定（1つ以上選んでください）';
+}
+
+function flowCustomizerHTML(kind) {
+  const steps = getStudySteps(kind);
+  const open = !!flowEditorOpen[kind];
+  const isSame = arr => steps.length === arr.length && steps.every((k, i) => k === arr[i]);
+  return `
+    <div class="flow-box" data-flow-kind="${kind}">
+      <div class="flow-head">
+        <div class="flow-head-text">
+          <div class="flow-title">学習の流れ（${steps.length}ステップ）</div>
+          <div class="flow-summary">${esc(flowSummaryText(steps))}</div>
+        </div>
+        <button class="btn-secondary flow-toggle" data-flow-toggle="${kind}">${open ? '閉じる' : '⚙ カスタマイズ'}</button>
+      </div>
+      ${open ? `
+        <div class="flow-editor">
+          <div class="flow-sec-label">現在の順番（← → で並び替え、× で削除）</div>
+          <div class="flow-list">
+            ${steps.length ? steps.map((k, i) => `
+              <div class="flow-item">
+                <span class="flow-num">${i + 1}</span>
+                <span class="flow-name">${esc(STUDY_STEP_MAP[k].short)}</span>
+                <span class="flow-acts">
+                  <button class="flow-act" data-flow-move="${i}:-1" ${i === 0 ? 'disabled' : ''} title="前へ" aria-label="前へ">←</button>
+                  <button class="flow-act" data-flow-move="${i}:1" ${i === steps.length - 1 ? 'disabled' : ''} title="後ろへ" aria-label="後ろへ">→</button>
+                  <button class="flow-act del" data-flow-del="${i}" title="削除" aria-label="削除">×</button>
+                </span>
+              </div>`).join('')
+              : '<div class="flow-empty">ステップがありません。下のボタンから追加してください。</div>'}
+          </div>
+          <div class="flow-sec-label">ステップを追加${steps.length >= MAX_STUDY_STEPS ? `（最大${MAX_STUDY_STEPS}個）` : ''}</div>
+          <div class="flow-add">
+            ${STUDY_STEPS.map(s => `<button class="chip flow-add-btn" data-flow-add="${s.key}" ${steps.length >= MAX_STUDY_STEPS ? 'disabled' : ''}>＋ ${esc(s.short)}</button>`).join('')}
+          </div>
+          <div class="flow-presets">
+            <span class="flow-preset-label">プリセット：</span>
+            <button class="chip small${isSame(FLOW_PRESETS.default) ? ' on' : ''}" data-flow-preset="default">標準（6ステップ）</button>
+            <button class="chip small${isSame(FLOW_PRESETS.practice) ? ' on' : ''}" data-flow-preset="practice">並び替え→文字埋め→完全タイピング</button>
+            <button class="chip small${isSame(FLOW_PRESETS.quick) ? ' on' : ''}" data-flow-preset="quick">意味クイズ→完全タイピング</button>
+            <button class="chip small" data-flow-preset="clear">クリア</button>
+          </div>
+        </div>` : ''}
+    </div>`;
+}
+
 function renderHome() {
   screen = 'home';
   cur = null;
   learn = null;
+  activeFlow = null;
   setChrome();
   if (activeStudyTab === 'review') return renderHomeReview();
   if (activeStudyTab === 'test') return renderHomeTest();
   renderHomeLearn();
 }
 
-// ----- 「学習」タブ：未学習の単語をタイピングで覚える -----
+// ----- 「学習」タブ：未学習の単語を覚える -----
 function renderHomeLearn() {
   const unl = categoryIds('new').length;
-  const label = n => unl ? `${Math.min(n, unl)}単語を覚える` : '全単語を学習済みです';
+  const steps = getStudySteps('learn');
+  const canStart = unl > 0 && steps.length > 0;
+  const label = n => !unl ? '全単語を学習済みです' : !steps.length ? '学習の流れを1つ以上選んでください' : `${Math.min(n, unl)}単語を覚える`;
+  const hasCopy = steps.indexOf('copy') >= 0;
+  const note = steps.length
+    ? `「${steps.map(k => STUDY_STEP_MAP[k].short).join('」→「')}」の順で学習します。${hasCopy ? '3回タイピングを打ち終えた単語から順に学習記録に残ります。' : 'すべて終えると学習記録に残ります。'}`
+    : '「カスタマイズ」から1つ以上のステップを追加してください。';
   cardEl.innerHTML = `
     <div class="home-sec">
-      <h3>${viewMode === 'book' ? '本の単語・フレーズを覚える（タイピング）' : '新しい単語を覚える（タイピング）'}</h3>
+      <h3>${viewMode === 'book' ? '本の単語・フレーズを覚える' : '新しい単語を覚える'}</h3>
       <div class="home-sub">未学習 ${unl}語 ／ 一度に覚える単語数を選んでください</div>
       ${batchChooserHTML()}
-      <button class="btn-success big" id="btnStartLearn" ${unl ? '' : 'disabled'}>${label(state.settings.batchSize)}</button>
+      ${flowCustomizerHTML('learn')}
+      <button class="btn-success big" id="btnStartLearn" ${canStart ? '' : 'disabled'}>${label(state.settings.batchSize)}</button>
       ${viewMode === 'book' ? '<div class="home-note">同じ英単語が「忘却曲線 英単語」にもある場合は、学習記録（定着度）が共有されます。</div>' : ''}
-      <div class="home-note">1つの単語の英語を3回続けて打ちます。打ち終わったら、続けて「並び替え」→「完全タイピング」で練習します。</div>
+      <div class="home-note">${esc(note)}</div>
     </div>`;
-  $('btnStartLearn').onclick = () => startLearn(nextUnlearned(state.settings.batchSize), 'new', []);
+  $('btnStartLearn').onclick = () => startLearn(nextUnlearned(state.settings.batchSize), 'new', [], 'learn');
   bindBatchInput(v => { $('btnStartLearn').textContent = label(v); });
 }
 
-// ----- 「復習」タブ：定着度の区分ごとに、タイピングで覚え直す -----
+// ----- 「復習」タブ：定着度の区分ごとに、復習・覚え直しをする -----
 function renderHomeReview() {
   const cat = state.settings.reviewCat;
   const counts = {};
   CATS.forEach(c => counts[c.key] = categoryIds(c.key).length);
   const n = counts[cat];
-  const label = v => n ? `${CAT_LABEL[cat]}の単語を${Math.min(v, n)}単語、覚える` : `${CAT_LABEL[cat]}の単語はありません`;
+  const steps = getStudySteps('review');
+  const canStart = n > 0 && steps.length > 0;
+  const verb = cat === 'new' ? '覚える' : '復習する';
+  const label = v => !n ? `${CAT_LABEL[cat]}の単語はありません` : !steps.length ? '学習の流れを1つ以上選んでください' : `${CAT_LABEL[cat]}の単語を${Math.min(v, n)}単語、${verb}`;
+  const note = steps.length
+    ? `学習済みの単語は、「${steps.map(k => STUDY_STEP_MAP[k].short).join('」→「')}」を終えると「再学習」として記録され、思い出しやすさが100%に戻り、定着度が少し上がります。`
+    : '「カスタマイズ」から1つ以上のステップを追加してください。';
   cardEl.innerHTML = `
     <div class="home-sec">
-      <h3>定着度の区分を選んで、タイピングで覚える</h3>
+      <h3>定着度の区分を選んで復習する</h3>
       <div class="home-sub">定着度（復習するたびに積み上がる記憶の強さ）で区分けしています。学習済みの単語は、定着度が低い順に出ます。</div>
       <div class="cat-grid">
         ${CATS.map(c => `<button class="cat${cat === c.key ? ' on' : ''}" data-cat="${c.key}"><span class="cat-n">${counts[c.key]}<small>語</small></span><span class="cat-l">${c.label}</span></button>`).join('')}
       </div>
-      <div class="home-sub">一度に覚える単語数</div>
+      <div class="home-sub">一度に復習する単語数</div>
       ${batchChooserHTML()}
-      <button class="btn-success big" id="btnStartReviewLearn" ${n ? '' : 'disabled'}>${label(state.settings.batchSize)}</button>
-      <div class="home-note">学習済みの単語は、打ち終わると「再学習」として記録され、思い出しやすさが100%に戻り、定着度が少し上がります。そのあと、続けて「並び替え」→「完全タイピング」で練習します。</div>
+      ${flowCustomizerHTML('review')}
+      <button class="btn-success big" id="btnStartReviewLearn" ${canStart ? '' : 'disabled'}>${label(state.settings.batchSize)}</button>
+      <div class="home-note">${esc(note)}</div>
     </div>`;
-  $('btnStartReviewLearn').onclick = () => startLearn(categoryIds(cat).slice(0, state.settings.batchSize), cat, []);
+  $('btnStartReviewLearn').onclick = () => startLearn(categoryIds(cat).slice(0, state.settings.batchSize), cat, [], 'review');
   bindBatchInput(v => { $('btnStartReviewLearn').textContent = label(v); });
 }
 
@@ -1373,7 +1496,6 @@ function normTyped(v, lang) {
 }
 
 const COPY_PATTERN = ['en', 'en', 'en'];   // 1つの単語を打つ順番（3回）。'en'=英語を打つ / 'ja'=日本語を打つ
-const PRACTICE_CHAIN = ['match', 'tap', 'fill', 'type', 'match'];    // 打ち終わったあと続けて行う練習：意味クイズ → 並び替え → 文字埋め → 完全タイピング → 意味クイズ
 
 // ---------- カタカナ表記（発音の見当をつける補助。3回打ちの画面だけに表示） ----------
 // kn は「ア[ッ]プル」の形式。[ ] の中が強く読む場所。
@@ -1430,19 +1552,90 @@ function knBlock(w, level) {
   return `<div class="kn-box" id="knBox"><div class="kn ${level}">${knHTML(w.kn)}</div>${level === 'full' ? '<div class="kn-cap">大きい字を強く読みます</div>' : ''}</div>`;
 }
 
-function startLearn(ids, cat, series) {
+function startLearn(ids, cat, series, kind) {
   if (!ids.length) return;
-  learn = { ids: ids.slice(), queue: ids.slice(), idx: 0, rep: 0, wordMissed: false, missed: [], retry: false, cat: cat || 'new', series: series || [], recorded: {} };
-  screen = 'learn';
-  session = { queue: [], i: 0, ok: 0, ng: 0, learned: 0, total: 0 };
-  setChrome();
-  renderMsg(`${ids.length}単語をタイピングで覚えます`,
-    `1つの単語を<b>${COPY_PATTERN.length}回</b>続けて打ちます。<br>
-     ${COPY_PATTERN.map((p, i) => `${i + 1}回目：${p === 'en' ? '英語を打つ' : '日本語を打つ'}`).join('<br>')}<br>
-     間違えた単語は、最後にもう一度（${COPY_PATTERN.length}回）打ちます。<br>
-     間違えずに打ち終えた単語から、順に学習記録に残ります。<br>
-     打ち終わったら、続けて「${PRACTICE_CHAIN.map(m => MODE_LABEL[m]).join('」→「')}」で練習します。`,
-    'はじめる', nextLearnItem);
+  const flowKind = kind || (activeStudyTab === 'review' ? 'review' : 'learn');
+  const steps = getStudySteps(flowKind);
+  if (!steps.length) return;
+  activeFlow = {
+    ids: ids.slice(),
+    cat: cat || 'new',
+    series: (series || []).slice(),
+    kind: flowKind,
+    steps: steps.slice(),
+    stepIdx: 0,
+    recorded: {},
+    recordOnFinish: true
+  };
+  lastBatch = {
+    ids: ids.slice(),
+    cat: activeFlow.cat,
+    series: activeFlow.series.concat(ids),
+    kind: flowKind,
+    steps: steps.slice()
+  };
+  runFlowStep(0, true);
+}
+
+function runFlowStep(idx, isFirst) {
+  if (!activeFlow) return;
+  if (idx >= activeFlow.steps.length) {
+    finishFlow('');
+    return;
+  }
+  activeFlow.stepIdx = idx;
+  const step = activeFlow.steps[idx];
+  if (step === 'copy') {
+    learn = {
+      ids: activeFlow.ids.slice(),
+      queue: activeFlow.ids.slice(),
+      idx: 0,
+      rep: 0,
+      wordMissed: false,
+      missed: [],
+      retry: false,
+      cat: activeFlow.cat,
+      series: activeFlow.series,
+      recorded: activeFlow.recorded
+    };
+    screen = 'learn';
+    session = { queue: [], i: 0, ok: 0, ng: 0, learned: 0, total: 0 };
+    setChrome();
+    if (isFirst) {
+      const rest = activeFlow.steps.slice(idx + 1);
+      const restNote = rest.length
+        ? `<br>打ち終わったら、続けて「${rest.map(m => STUDY_STEP_MAP[m].label).join('」→「')}」で練習します。`
+        : '';
+      renderMsg(`${activeFlow.ids.length}単語をタイピングで覚えます`,
+        `1つの単語を<b>${COPY_PATTERN.length}回</b>続けて打ちます。<br>
+         ${COPY_PATTERN.map((p, i) => `${i + 1}回目：${p === 'en' ? '英語を打つ' : '日本語を打つ'}`).join('<br>')}<br>
+         間違えた単語は、最後にもう一度（${COPY_PATTERN.length}回）打ちます。<br>
+         間違えずに打ち終えた単語から、順に学習記録に残ります。${restNote}`,
+        'はじめる', nextLearnItem);
+    } else {
+      nextLearnItem();
+    }
+    return;
+  }
+  startSession(activeFlow.ids.map(id => ({ id, kind: 'review', practice: true })),
+    { practiceBatch: true, practiceIds: activeFlow.ids, mode: step, fromFlow: true });
+}
+
+function recordFlowAll(flow) {
+  if (!flow || !flow.recordOnFinish) return;
+  const mode = flow.steps.length === 1 ? flow.steps[0] : 'custom';
+  flow.ids.forEach(id => {
+    if (flow.recorded[id]) return;
+    if (!state.learned[id]) learnNew(id); else restudy(id, mode);
+    flow.recorded[id] = true;
+  });
+  updateLearnStats();
+}
+
+function finishFlow(note) {
+  recordFlowAll(activeFlow);
+  activeFlow = null;
+  renderChoose(note);
 }
 
 function renderMsg(title, body, btn, onNext) {
@@ -1477,17 +1670,25 @@ function nextLearnItem() {
 // 1語の3回打ちを間違えずに終えたら、その場で学習記録に残す（途中でブラウザを閉じても、打ち終えた語は残る）
 function recordLearned(id) {
   if (!learn || learn.recorded[id]) return;
-  if (!state.learned[id]) learnNew(id); else restudy(id);
+  if (!state.learned[id]) learnNew(id); else restudy(id, 'copy');
   learn.recorded[id] = true;
   updateLearnStats();
 }
 function finishLearn() {
   learn.ids.forEach(recordLearned);
-  lastBatch = { ids: learn.ids.slice(), cat: learn.cat, series: learn.series.concat(learn.ids) };
-  const ids = lastBatch.ids;
-  renderMsg(`${ids.length}単語を打ち終わりました 🎉`,
-    `続けて「${PRACTICE_CHAIN.map(m => MODE_LABEL[m]).join('」→「')}」で練習します。<br>（練習の結果は記録されません）`,
-    'つづける', () => startPractice(ids, PRACTICE_CHAIN));
+  if (activeFlow) {
+    const nextIdx = activeFlow.stepIdx + 1;
+    if (nextIdx < activeFlow.steps.length) {
+      const rest = activeFlow.steps.slice(nextIdx);
+      renderMsg(`${learn.ids.length}単語を打ち終わりました 🎉`,
+        `続けて「${rest.map(m => STUDY_STEP_MAP[m].label).join('」→「')}」で練習します。<br>（練習の結果は記録されません）`,
+        'つづける', () => runFlowStep(nextIdx, false));
+      return;
+    }
+    return finishFlow(`${learn.ids.length}単語を打ち終わりました`);
+  }
+  lastBatch = { ids: learn.ids.slice(), cat: learn.cat, series: learn.series.concat(learn.ids), kind: 'learn', steps: DEFAULT_STUDY_STEPS.slice() };
+  renderChoose(`${learn.ids.length}単語を打ち終わりました`);
 }
 
 // 覚えた単語の練習。modes の順に、続けて行う
@@ -1645,14 +1846,17 @@ function renderChoose(note) {
   const size = state.settings.batchSize;
   const nextIds = categoryIds(cat, lastBatch ? lastBatch.series : []).slice(0, size);
   const isNew = cat === 'new';
+  const usedCopy = lastBatch && lastBatch.steps && lastBatch.steps.indexOf('copy') >= 0;
+  const doneVerb = isNew ? '覚えました' : (usedCopy ? '打ち直しました' : '復習しました');
+  const nextVerb = isNew ? '覚える' : (usedCopy ? '打ち直す' : '復習する');
   cardEl.innerHTML = `
-    <div class="done-title">${ids.length}単語を${isNew ? '覚えました' : '打ち直しました'} 🎉</div>
+    <div class="done-title">${ids.length}単語を${doneVerb} 🎉</div>
     <div class="result-info">${note ? esc(note) + '<br>' : ''}${isNew
       ? `1回目の学習を記録しました（定着度 ${pct(B0)}% からスタート）。次の復習は約${fmtDur(-Math.log(THRESH) * S0 * H)}後が目安です。復習するたびに定着度が積み上がります。`
       : '再学習として記録しました（思い出しやすさが100%に戻り、定着度が少し上がりました）。'}</div>
     <div class="choose">
       <button class="btn-success big" id="chNext" ${nextIds.length ? '' : 'disabled'}>${nextIds.length
-        ? `次の${nextIds.length}単語を${isNew ? '覚える' : '打ち直す'}${isNew ? '' : `（${CAT_LABEL[cat]}）`}`
+        ? `次の${nextIds.length}単語を${nextVerb}${isNew ? '' : `（${CAT_LABEL[cat]}）`}`
         : (isNew ? '未学習の単語はありません' : `${CAT_LABEL[cat]}の残りはありません`)}</button>
       <div class="choose-title">この${ids.length}単語を練習する（練習の結果は記録されません）</div>
       <div class="btn-group">
@@ -1664,7 +1868,7 @@ function renderChoose(note) {
       </div>
       <button class="btn-link" id="chHome">ホームへ</button>
     </div>`;
-  $('chNext').onclick = () => startLearn(nextIds, cat, lastBatch.series);
+  $('chNext').onclick = () => startLearn(nextIds, cat, lastBatch.series, lastBatch.kind);
   $('chHome').onclick = renderHome;
   cardEl.querySelectorAll('[data-practice]').forEach(b => b.onclick = () => {
     startPractice(ids, [b.dataset.practice]);
@@ -1931,7 +2135,7 @@ function renderDetail() {
       <div class="d-empty">この単語はまだ学習していません。<br>学習すると、ここに定着度と思い出しやすさのグラフが表示されます。</div>
       <div class="btn-group"><button class="btn-primary" id="dStudy">今すぐ学習する</button></div>`;
     $('dSpeak').onclick = () => speakEn(w, true);
-    $('dStudy').onclick = () => { closeDetail(); switchTab('learn'); startLearn([w.id], 'new', []); };
+    $('dStudy').onclick = () => { closeDetail(); switchTab('learn'); startLearn([w.id], 'new', [], 'learn'); };
     return;
   }
 
@@ -2049,6 +2253,8 @@ function importData(ev) {
       if (confirm('現在の学習記録が上書きされます。よろしいですか？')) {
         const base = defaultState();
         state = Object.assign(base, imp, { settings: Object.assign(base.settings, imp.settings || {}) });
+        state.settings.learnSteps = sanitizeSteps(state.settings.learnSteps, false);
+        state.settings.reviewSteps = sanitizeSteps(state.settings.reviewSteps, false);
         state.syncEpoch = Date.now();
         reconcileTwins();
         saveState();
@@ -2171,6 +2377,57 @@ document.addEventListener('click', ev => {
     state.settings.batchSize = Number(g.dataset.batch);
     saveState();
     if (screen === 'home') renderHome();
+    return;
+  }
+  const ft = ev.target.closest('button[data-flow-toggle]');
+  if (ft) {
+    const k = ft.dataset.flowToggle;
+    flowEditorOpen[k] = !flowEditorOpen[k];
+    if (screen === 'home') renderHome();
+    return;
+  }
+  const fbox = ev.target.closest('[data-flow-kind]');
+  if (fbox) {
+    const kind = fbox.dataset.flowKind;
+    const steps = getStudySteps(kind).slice();
+    const fa = ev.target.closest('button[data-flow-add]');
+    if (fa) {
+      if (steps.length < MAX_STUDY_STEPS && STUDY_STEP_MAP[fa.dataset.flowAdd]) {
+        steps.push(fa.dataset.flowAdd);
+        setStudySteps(kind, steps);
+        if (screen === 'home') renderHome();
+      }
+      return;
+    }
+    const fd = ev.target.closest('button[data-flow-del]');
+    if (fd) {
+      const idx = Number(fd.dataset.flowDel);
+      if (idx >= 0 && idx < steps.length) {
+        steps.splice(idx, 1);
+        setStudySteps(kind, steps);
+        if (screen === 'home') renderHome();
+      }
+      return;
+    }
+    const fm = ev.target.closest('button[data-flow-move]');
+    if (fm) {
+      const parts = fm.dataset.flowMove.split(':').map(Number);
+      const idx = parts[0], dir = parts[1], ni = idx + dir;
+      if (idx >= 0 && idx < steps.length && ni >= 0 && ni < steps.length) {
+        const tmp = steps[idx];
+        steps[idx] = steps[ni];
+        steps[ni] = tmp;
+        setStudySteps(kind, steps);
+        if (screen === 'home') renderHome();
+      }
+      return;
+    }
+    const fp = ev.target.closest('button[data-flow-preset]');
+    if (fp && FLOW_PRESETS[fp.dataset.flowPreset]) {
+      setStudySteps(kind, FLOW_PRESETS[fp.dataset.flowPreset]);
+      if (screen === 'home') renderHome();
+      return;
+    }
   }
 });
 
