@@ -1,5 +1,5 @@
 'use strict';
-var APP_VERSION = 'v30';
+var APP_VERSION = 'v31';
 
 // ==========================================
 // 定数・記憶モデル
@@ -205,23 +205,29 @@ const TWINS = {};
   });
 })();
 
-// 同じ意味(日本語)を持つ単語。タイピングではどちらを答えても正解にする
-const ALT = {};
-(function () {
-  const byJa = {};
-  WORDS.forEach(w => (byJa[w.ja] = byJa[w.ja] || []).push(w.id));
-  WORDS.forEach(w => ALT[w.id] = byJa[w.ja].filter(i => i !== w.id).slice(0, 6));
-  BOOKS.forEach(b => {
-    const bj = {};
-    b.entries.forEach(e => (bj[e.ja] = bj[e.ja] || []).push(e.id));
-    b.entries.forEach(e => ALT[e.id] = bj[e.ja].filter(i => i !== e.id));
-  });
-})();
-
 // ==========================================
 // 文字列ヘルパー
 // ==========================================
 const lettersOf = en => en.replace(/[^A-Za-z]/g, '').toLowerCase();             // 判定に使うアルファベットのみ
+const isShorterPrefix = (target, other) => {
+  const lt = lettersOf(target), lo = lettersOf(other);
+  return lo.length > 0 && lo.length < lt.length && lt.startsWith(lo);
+};
+
+// 同じ意味(日本語)を持つ単語。タイピングではどちらを答えても正解にする
+// （ただし、出題語より短い前方一致の語は入力途中で正解になってしまい最後まで打てなくなるため除外する）
+const ALT = {};
+(function () {
+  const byJa = {};
+  WORDS.forEach(w => (byJa[w.ja] = byJa[w.ja] || []).push(w.id));
+  WORDS.forEach(w => ALT[w.id] = byJa[w.ja].filter(i => i !== w.id && !isShorterPrefix(w.en, BY_ID[i].en)).slice(0, 6));
+  BOOKS.forEach(b => {
+    const bj = {};
+    b.entries.forEach(e => (bj[e.ja] = bj[e.ja] || []).push(e.id));
+    b.entries.forEach(e => ALT[e.id] = bj[e.ja].filter(i => i !== e.id && !isShorterPrefix(e.en, BY_ID[i].en)));
+  });
+})();
+
 const layoutOf = en => en.replace(/\s*\.\.\.\s*$/, '').replace(/’/g, "'").trim(); // 表示用(末尾の「...」は除く)
 const pad = n => String(n).padStart(2, '0');
 const pct = r => Math.round(r * 100);
